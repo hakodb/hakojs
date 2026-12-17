@@ -19,10 +19,10 @@ try {
     n.docFree(doc);
   }
 
-  // The rows: the id first, the columns in the SELECT's order.
+  // The rows: the identity under _id, the columns in the SELECT's order.
   const rows = JSON.parse(n.hqlExecute(engine, 'SELECT name, age FROM users WHERE age >= $min', JSON.stringify({ min: 30 })) ?? '[]');
   if (rows.length !== 1) throw new Error(`expected 1 row, got ${JSON.stringify(rows)}`);
-  if (rows[0].id !== 'u1' || rows[0].name !== 'alice' || rows[0].age !== 30) {
+  if (rows[0]._id !== 'u1' || rows[0].name !== 'alice' || rows[0].age !== 30) {
     throw new Error(`wrong row: ${JSON.stringify(rows)}`);
   }
   console.log('OK: the rows carry the id and the columns', JSON.stringify(rows));
@@ -38,7 +38,7 @@ try {
   const session = n.hqlBegin(engine);
   if (!session) throw new Error('hk_hql_begin failed');
   const inserted = JSON.parse(n.hqlExecuteIn(session, "BEGIN; INSERT INTO users ID 'u3' VALUES {name: 'carol', age: 41}", null) ?? '[]');
-  if (inserted.length !== 1 || inserted[0].id !== 'u3') {
+  if (inserted.length !== 1 || inserted[0]._id !== 'u3') {
     throw new Error(`the insert did not answer its row: ${JSON.stringify(inserted)}`);
   }
   if (n.hqlCommit(session) !== 0) throw new Error(`commit failed: ${n.lastError()}`);

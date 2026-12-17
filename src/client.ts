@@ -72,11 +72,15 @@ export interface PathOptions {
 }
 
 /**
- * One HQL row: the document's id (only when the row is a document) beside
- * the output columns, in the SELECT's order.
+ * One HQL row: the document's key under `_id` (only when the row is a
+ * document) beside the output columns, in the SELECT's order.
+ *
+ * The identity rides under `_id` (HQL's reserved, underscore-prefixed
+ * namespace) so a document's own `id` field keeps its name - the two
+ * never collide.
  */
 export interface HqlRow {
-  id?: string;
+  _id?: string;
   [column: string]: unknown;
 }
 

@@ -38,8 +38,8 @@ maps it:
 const rows = await db.hql("SELECT name, age FROM users WHERE age >= $min", { min: 30 });
 ```
 
-- `client.hql(script, params?)` — the rows (the document's id beside the
-  output columns);
+- `client.hql(script, params?)` — the rows (the document's key under `_id`,
+  beside the output columns);
 - `client.hqlSession()` — the transaction state holds **across the calls**
   (`execute`, `commit`, `rollback`, `dispose`), so a `BEGIN` in one call
   and a `COMMIT` in the next are one transaction;
