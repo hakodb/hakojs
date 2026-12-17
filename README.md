@@ -26,6 +26,29 @@ Works against the corresponding core release; each release pairs with a matching
 
 Binaries under `native/` are git-ignored.
 
+## HQL (the command language)
+
+The core ships **HQL** — the command language over the generic NoSQL API
+(the select, the mutation, the transaction, the graph and the vector
+commands). Every statement lowers to the engine's own calls, so the
+planner, the index selection and the ordering are the engine's. The SDK
+maps it:
+
+```ts
+const rows = await db.hql("SELECT name, age FROM users WHERE age >= $min", { min: 30 });
+```
+
+- `client.hql(script, params?)` — the rows (the document's key under `_id`,
+  beside the output columns);
+- `client.hqlSession()` — the transaction state holds **across the calls**
+  (`execute`, `commit`, `rollback`, `dispose`), so a `BEGIN` in one call
+  and a `COMMIT` in the next are one transaction;
+- `HqlError` — the class (`parse` / `plan` / `runtime`) on the error, read
+  from the core (`hk_hql_error_kind`); the SDK never parses the message.
+
+The parameters are **values, not text**: an object binds the named ones
+(`$name`), an array the positional ones (`$1`).
+
 ## API guidance: query and write paths
 
 Consumers should not have to guess which execution or write entry point to use. The core exposes one canonical executor plus advisory-deprecated wrappers and several materialization lanes with different costs.
@@ -63,9 +86,11 @@ Do not compare a JSON-document lane with an engine-only lane and call it the sam
 - effectiveConfig() is the single introspection call (durability, indexes, quiescence, stats); quiescenceStatus(), isIndexesReady() and getStats() are advisory-deprecated
 - findPathsFull() / shortestPathsFull() are canonical graph lanes; findPaths() / shortestPaths() are advisory-deprecated
 - findNear() and hybridSearch() accept optional filters via the canonical filtered lanes
+- client.hql() / client.hqlSession() are the HQL surface (the command language)
 - HakoConfig durability and awaitQuiescent before measuring or paging
 
 ### Further reading
 
 - Core decision table: https://github.com/hakodb/hakodb/blob/main/docs/ffi-query-lanes.md
+- HQL reference: https://github.com/hakodb/hakodb/blob/main/docs/hql-reference.md
 - Manual C ABI chapter: https://hakodb.github.io/manual/sdk-c-abi.html

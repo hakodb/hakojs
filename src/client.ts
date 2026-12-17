@@ -71,6 +71,49 @@ export interface PathOptions {
   weight?: string | null;
 }
 
+/**
+ * One HQL row: the document's key under `_id` (only when the row is a
+ * document) beside the output columns, in the SELECT's order.
+ *
+ * The identity rides under `_id` (HQL's reserved, underscore-prefixed
+ * namespace) so a document's own `id` field keeps its name - the two
+ * never collide.
+ */
+export interface HqlRow {
+  _id?: string;
+  [column: string]: unknown;
+}
+
+/**
+ * The HQL parameters: an object binds the **named** ones (`$name`), an
+ * array the **positional** ones (`$1`).
+ */
+export type HqlParams = Record<string, unknown> | unknown[];
+
+/**
+ * An HQL failure. The class comes from the core's `hk_hql_error_kind` -
+ * the SDK never parses it out of the message.
+ */
+export class HqlError extends Error {
+  constructor(message: string, readonly kind: 'parse' | 'plan' | 'runtime' | 'unknown') {
+    super(message);
+    this.name = 'HqlError';
+  }
+}
+
+/** The HQL error class from the core's numeric code. */
+function hqlError(native: NativeBindings): HqlError {
+  const code = native.hqlErrorKind();
+  const kind = code === 1 ? 'parse' : code === 2 ? 'plan' : code === 3 ? 'runtime' : 'unknown';
+  return new HqlError(native.lastError(), kind);
+}
+
+/** The parameters as the core's JSON: an object (named) or an array (positional). */
+function hqlParamsJson(params?: HqlParams): string | null {
+  if (params === undefined) return null;
+  return JSON.stringify(params);
+}
+
 function resolvePathOptions(opts: PathOptions) {
   const f = (p?: PathFilter) => (p ? { field: p.field, json: JSON.stringify(p.equals ?? null) } : { field: null, json: null });
   const node = f(opts.nodeFilter);
@@ -975,6 +1018,30 @@ export class HakoClient {
     this.native.engineSetCommitTriggerMode(this.engine, mode === 'strict-time' ? 1 : 0);
   }
 
+  /**
+   * Run an HQL script. The rows are plain objects: the document's id (only
+   * when the row is a document) beside the output columns.
+   *
+   * The parameters are values, not text: an object binds the named ones
+   * (`$name`), an array the positional ones (`$1`).
+   */
+  async hql(script: string, params?: HqlParams): Promise<HqlRow[]> {
+    this.assertOpen();
+    const json = this.native.hqlExecute(this.engine, script, hqlParamsJson(params));
+    if (json === null) throw hqlError(this.native);
+    return JSON.parse(json) as HqlRow[];
+  }
+
+  /**
+   * Open an HQL session - the transaction state holds **across the calls**,
+   * so a `BEGIN` in one call and a `COMMIT` in the next are one
+   * transaction.
+   */
+  hqlSession(): HqlSession {
+    this.assertOpen();
+    return new HqlSession(this.native, this.engine);
+  }
+
   nativeBindings(): NativeBindings { return this.native; }
   engineHandle(): unknown { return this.engine; }
 
@@ -1093,6 +1160,56 @@ export class Transaction {
 
   private ensureActive(): void {
     if (this.disposed) throw new Error('Transaction has already been committed/disposed');
+  }
+}
+
+/**
+ * An HQL session: the transaction state holds **across the calls**, so a
+ * `BEGIN` in one call and a `COMMIT` in the next are one transaction.
+ *
+ * The commit carries the engine's own conflict detection - a conflict is
+ * an error, never a silent overwrite.
+ */
+export class HqlSession {
+  private disposed = false;
+
+  constructor(
+    private readonly native: NativeBindings,
+    private readonly engine: unknown,
+    readonly handle: unknown = native.hqlBegin(engine)
+  ) {
+    if (!handle) throw new Error(`hk_hql_begin failed: ${native.lastError()}`);
+  }
+
+  /** Run a script in the session (the open transaction carries over). */
+  async execute(script: string, params?: HqlParams): Promise<HqlRow[]> {
+    this.ensureActive();
+    const json = this.native.hqlExecuteIn(this.handle, script, hqlParamsJson(params));
+    if (json === null) throw hqlError(this.native);
+    return JSON.parse(json) as HqlRow[];
+  }
+
+  /** Commit the session's transaction (the engine's conflict detection). */
+  async commit(): Promise<void> {
+    this.ensureActive();
+    if (this.native.hqlCommit(this.handle) !== 0) throw hqlError(this.native);
+  }
+
+  /** Roll the session's transaction back (the writes never reach the engine). */
+  async rollback(): Promise<void> {
+    this.ensureActive();
+    if (this.native.hqlRollback(this.handle) !== 0) throw hqlError(this.native);
+  }
+
+  /** Free the session; an open transaction is dropped with it. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.native.hqlFree(this.handle);
+    this.disposed = true;
+  }
+
+  private ensureActive(): void {
+    if (this.disposed) throw new Error('HqlSession has already been disposed');
   }
 }
 

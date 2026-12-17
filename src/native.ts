@@ -96,6 +96,17 @@ export interface NativeBindings {
   transactionCommit(engine: Handle, tx: Handle): number;
   transactionFree(tx: Handle): void;
 
+  // HQL (core >=0.26.3): the command language. The rows come back as a
+  // JSON array; the session holds the transaction across the calls.
+  hqlExecute(engine: Handle, hql: string, paramsJson: string | null): string | null;
+  hqlBegin(engine: Handle): Handle;
+  hqlExecuteIn(session: Handle, hql: string, paramsJson: string | null): string | null;
+  hqlCommit(session: Handle): number;
+  hqlRollback(session: Handle): number;
+  hqlFree(session: Handle): void;
+  /** 0 = none, 1 = parse, 2 = plan, 3 = runtime. */
+  hqlErrorKind(): number;
+
   // Query API
   queryNew(collection: string): Handle;
   queryFree(query: Handle): void;
@@ -489,6 +500,15 @@ async function createBunBindings(libPath: string): Promise<NativeBindings> {
     hk_transaction_commit: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
     hk_transaction_free: { args: [FFIType.ptr], returns: FFIType.void },
 
+    // HQL (core >=0.26.3): the command language.
+    hk_hql_execute: { args: [FFIType.ptr, FFIType.cstring, FFIType.cstring], returns: FFIType.ptr },
+    hk_hql_begin: { args: [FFIType.ptr], returns: FFIType.ptr },
+    hk_hql_execute_in: { args: [FFIType.ptr, FFIType.cstring, FFIType.cstring], returns: FFIType.ptr },
+    hk_hql_commit: { args: [FFIType.ptr], returns: FFIType.i32 },
+    hk_hql_rollback: { args: [FFIType.ptr], returns: FFIType.i32 },
+    hk_hql_free: { args: [FFIType.ptr], returns: FFIType.void },
+    hk_hql_error_kind: { args: [], returns: FFIType.i32 },
+
     hk_query_new: { args: [FFIType.cstring], returns: FFIType.ptr },
     hk_query_free: { args: [FFIType.ptr], returns: FFIType.void },
     hk_query_where_eq_str: { args: [FFIType.ptr, FFIType.cstring, FFIType.cstring], returns: FFIType.i32 },
@@ -776,6 +796,14 @@ async function createBunBindings(libPath: string): Promise<NativeBindings> {
     transactionCommit: (engine, tx) => symbols.hk_transaction_commit(engine, tx),
     transactionFree: (tx) => symbols.hk_transaction_free(tx),
 
+    hqlExecute: (engine, hql, paramsJson) => ptrToStringAndFree(symbols.hk_hql_execute(engine, toC(hql), paramsJson === null ? null : toC(paramsJson))),
+    hqlBegin: (engine) => symbols.hk_hql_begin(engine),
+    hqlExecuteIn: (session, hql, paramsJson) => ptrToStringAndFree(symbols.hk_hql_execute_in(session, toC(hql), paramsJson === null ? null : toC(paramsJson))),
+    hqlCommit: (session) => symbols.hk_hql_commit(session),
+    hqlRollback: (session) => symbols.hk_hql_rollback(session),
+    hqlFree: (session) => symbols.hk_hql_free(session),
+    hqlErrorKind: () => symbols.hk_hql_error_kind(),
+
     queryNew: (collection) => symbols.hk_query_new(toC(collection)),
     queryFree: (query) => symbols.hk_query_free(query),
     queryWhereEqStr: (query, field, value) => symbols.hk_query_where_eq_str(query, toC(field), toC(value)),
@@ -1052,7 +1080,7 @@ async function createNodeBindings(libPath: string): Promise<NativeBindings> {
   // these EVERY struct-typed decl throws at bindings creation, i.e. the
   // node backend was dead on arrival (bun resolves pointers structurally
   // and never noticed). Declared once here for all present and future fns.
-  for (const t of ['HK_Array', 'HK_Batch', 'HK_Cancel', 'HK_CloudSync', 'HK_Config', 'HK_Doc', 'HK_Engine', 'HK_NetSyncer', 'HK_Pipeline', 'HK_Query', 'HK_RawDoc', 'HK_RawResultSet', 'HK_ResultSet', 'HK_Transaction', 'HK_ViewDoc', 'HK_Watch']) koffi.opaque(t);
+  for (const t of ['HK_Array', 'HK_Batch', 'HK_Cancel', 'HK_CloudSync', 'HK_Config', 'HK_Doc', 'HK_Engine', 'HK_HqlSession', 'HK_NetSyncer', 'HK_Pipeline', 'HK_Query', 'HK_RawDoc', 'HK_RawResultSet', 'HK_ResultSet', 'HK_Transaction', 'HK_ViewDoc', 'HK_Watch']) koffi.opaque(t);
 
   // ponytail: owned C strings (Rust-allocated) must come back through a
   // DISPOSABLE type wired to hk_string_free — never bare char* (koffi
@@ -1183,6 +1211,16 @@ async function createNodeBindings(libPath: string): Promise<NativeBindings> {
     hk_transaction_set: lib.func('int hk_transaction_set(HK_Transaction* tx, const char* collection, const char* doc_id, const HK_Doc* doc)'),
     hk_transaction_commit: lib.func('int hk_transaction_commit(HK_Engine* engine, HK_Transaction* tx)'),
     hk_transaction_free: lib.func('void hk_transaction_free(HK_Transaction* tx)'),
+
+    // HQL (core >=0.26.3): the command language. The rows are an owned
+    // JSON string (HeapStr - freed by the disposable, never a bare char*).
+    hk_hql_execute: lib.func('HeapStr hk_hql_execute(HK_Engine* engine, const char* hql, const char* params_json)'),
+    hk_hql_begin: lib.func('HK_HqlSession* hk_hql_begin(HK_Engine* engine)'),
+    hk_hql_execute_in: lib.func('HeapStr hk_hql_execute_in(HK_HqlSession* session, const char* hql, const char* params_json)'),
+    hk_hql_commit: lib.func('int hk_hql_commit(HK_HqlSession* session)'),
+    hk_hql_rollback: lib.func('int hk_hql_rollback(HK_HqlSession* session)'),
+    hk_hql_free: lib.func('void hk_hql_free(HK_HqlSession* session)'),
+    hk_hql_error_kind: lib.func('int hk_hql_error_kind()'),
 
     hk_query_new: lib.func('HK_Query* hk_query_new(const char* collection)'),
     hk_query_free: lib.func('void hk_query_free(HK_Query* query)'),
@@ -1452,6 +1490,14 @@ async function createNodeBindings(libPath: string): Promise<NativeBindings> {
     transactionSet: (tx, collection, docId, doc) => fn.hk_transaction_set(tx, collection, docId, doc),
     transactionCommit: (engine, tx) => fn.hk_transaction_commit(engine, tx),
     transactionFree: (tx) => fn.hk_transaction_free(tx),
+
+    hqlExecute: (engine, hql, paramsJson) => fn.hk_hql_execute(engine, hql, paramsJson),
+    hqlBegin: (engine) => fn.hk_hql_begin(engine),
+    hqlExecuteIn: (session, hql, paramsJson) => fn.hk_hql_execute_in(session, hql, paramsJson),
+    hqlCommit: (session) => fn.hk_hql_commit(session),
+    hqlRollback: (session) => fn.hk_hql_rollback(session),
+    hqlFree: (session) => fn.hk_hql_free(session),
+    hqlErrorKind: () => fn.hk_hql_error_kind(),
 
     queryNew: (collection) => fn.hk_query_new(collection),
     queryFree: (query) => fn.hk_query_free(query),

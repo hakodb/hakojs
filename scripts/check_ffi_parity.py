@@ -28,6 +28,26 @@ ALLOW_UNBOUND = {
     "hk_engine_find_simple_paths_v2",
 }
 
+# Symbols the core shipped after this SDK's last release: the SDK does not
+# wrap them yet (the nested document family and the query builder ops).
+# They are NOT "intentionally excluded" - they are debt, tracked in
+# hakojs#55 - so they are reported separately instead of silently passing.
+PENDING_UNBOUND = {
+    "hk_engine_delete_nested_document",
+    "hk_engine_get_nested_document",
+    "hk_engine_nested_collection",
+    "hk_engine_put_nested_document",
+    "hk_engine_query_nested",
+    "hk_query_execute_grouped_aggregation",
+    "hk_query_group_by",
+    "hk_query_where_array_all",
+    "hk_query_where_array_contains_all",
+    "hk_query_where_between",
+    "hk_query_where_ends_with",
+    "hk_query_where_like",
+    "hk_query_where_not_json",
+}
+
 
 def header_functions(path: Path) -> set[str]:
     text = path.read_text(encoding="utf-8", errors="replace")
@@ -67,8 +87,9 @@ def main() -> int:
     text = BINDINGS.read_text(encoding="utf-8")
     header = header_functions(HEADER)
     bound = bound_symbols(BINDINGS)
-    missing = sorted(header - bound - ALLOW_UNBOUND)
+    missing = sorted(header - bound - ALLOW_UNBOUND - PENDING_UNBOUND)
     stale = sorted(bound - header)
+    pending = sorted((header - bound) & PENDING_UNBOUND)
     backend = backend_missing(text)
     print(f"header functions: {len(header)}, bound symbols: {len(bound)}")
     failed = False
@@ -78,6 +99,8 @@ def main() -> int:
     if stale:
         print("bound symbols absent from header:", ", ".join(stale), file=sys.stderr)
         failed = True
+    if pending:
+        print(f"pending (hakojs#55): {', '.join(pending)}")
     for name, symbols in backend.items():
         if symbols:
             print(f"{name} wrappers using undeclared symbols:", ", ".join(symbols), file=sys.stderr)
