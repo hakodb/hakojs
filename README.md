@@ -88,6 +88,7 @@ Do not compare a JSON-document lane with an engine-only lane and call it the sam
 - findPathsFull() / shortestPathsFull() are canonical graph lanes; findPaths() / shortestPaths() are advisory-deprecated
 - findNear() and hybridSearch() accept optional filters via the canonical filtered lanes
 - client.hql() / client.hqlSession() are the HQL surface (the command language)
+- client.upsert(collection, conflictField, docId, data) writes the document, or updates the one that holds the conflict target's value (the engine's resolution + one write)
 - HakoConfig durability and awaitQuiescent before measuring or paging
 
 ### Further reading
