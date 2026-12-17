@@ -755,6 +755,31 @@ export class HakoClient {
     }
   }
 
+  /**
+   * Write the document, or update the one that holds the conflict target's
+   * value (#689).
+   *
+   * The conflict field must be among the written fields - its value in the
+   * document is the conflict target's value. Returns the document's id (the
+   * **matched** document's id on the update branch) and the branch.
+   */
+  async upsert(
+    collection: string,
+    conflictField: string,
+    docId: string,
+    data: HakoDocData,
+  ): Promise<{ id: string; inserted: boolean }> {
+    this.assertOpen();
+    const fields = toNativeDoc(this.native, data);
+    try {
+      const raw = this.native.upsert(this.engine, collection, conflictField, docId, fields);
+      if (!raw) throw new Error(`upsert failed: ${this.native.lastError()}`);
+      return JSON.parse(raw) as { id: string; inserted: boolean };
+    } finally {
+      this.native.docFree(fields);
+    }
+  }
+
   async insertSubDoc(col: string, id: string, subCol: string, subId: string, data: HakoDocData): Promise<void> {
     this.assertOpen();
     const doc = toNativeDoc(this.native, data);
