@@ -1496,6 +1496,7 @@ export class Query {
 private queryLimit?: number;
 private queryOffset?: number;
 private projection: string[] = [];
+private distinctFields: string[] = [];
 private deferBlobsDef = false;
 private near?: { field: string; vec: Float32Array };
 private traverse?: { startCol: string; startId: string; direction: number; edge: string | null; maxDepth: number };
@@ -1555,6 +1556,19 @@ private traverse?: { startCol: string; startId: string; direction: number; edge:
 
 select(...fields: string[]): Query {
 this.projection = fields;
+return this;
+}
+
+/**
+ * Keep one row per distinct value of the given fields (#675).
+ *
+ * The first occurrence wins, in the engine's own row order; `limit()` and
+ * `offset()` count the DISTINCT rows. The fields must be among the
+ * projected fields (or the query must project nothing) - the engine reads
+ * the value it de-duplicates on from the row.
+ */
+distinct(...fields: string[]): Query {
+this.distinctFields = fields;
 return this;
 }
 
@@ -1701,6 +1715,7 @@ return this;
       if (this.queryLimit !== undefined) ensureOk(native.queryLimit(handle, this.queryLimit), native, 'queryLimit');
       if (this.queryOffset !== undefined) ensureOk(native.queryOffset(handle, this.queryOffset), native, 'queryOffset');
       for (const field of this.projection) ensureOk(native.querySelectField(handle, field), native, 'querySelectField');
+      for (const field of this.distinctFields) ensureOk(native.queryDistinct(handle, field), native, 'queryDistinct');
       if (this.deferBlobsDef) ensureOk(native.queryDeferBlobs(handle, true), native, 'queryDeferBlobs');
 
       return handle;

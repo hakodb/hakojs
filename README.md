@@ -72,6 +72,7 @@ Do not compare a JSON-document lane with an engine-only lane and call it the sam
 | Full documents (`HakoDocData[]`) | `query.get()` | `execute_ex` + `JSON.parse` |
 | JSON egress / wire output | `query.get({ mode: "json" })` | pinned bytes, no JS objects |
 | Only a few fields | `query.select(...).get()` | projected rows, still parsed |
+| One row per distinct value | `query.select(...).distinct(...).get()` | projected rows, de-duplicated (the first occurrence wins) |
 | Typed fields, no JSON | `query.getViewRows(fields)` | borrowed view; returns only requested fields |
 | Engine-only scan | `getRaw()` / `viewDoc()` | no `HakoDocData`; diagnostic, not a `get()` replacement |
 
