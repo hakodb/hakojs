@@ -81,6 +81,13 @@ export interface NativeBindings {
    * document's id and the branch (`inserted`).
    */
   upsert(engine: Handle, collection: string, conflictField: string, docId: string, fields: Handle): string | null;
+  /**
+   * #690: the batch upsert - many rows, one conflict resolution, one
+   * batch. The rows' JSON: `[{"id":"...","fields":{...}}, ...]`. The JSON
+   * outcome: one `{"id": "...", "inserted": true}` per row, in the rows'
+   * order.
+   */
+  upsertBatch(engine: Handle, collection: string, conflictField: string, rowsJson: string): string | null;
   engineInsertSubDoc(engine: Handle, col: string, id: string, subCol: string, subId: string, doc: Handle): number;
   engineGetByRef(engine: Handle, doc: Handle, fieldKey: string): Handle;
   engineCreateIndex(engine: Handle, collection: string, fieldsJson: string): number;
@@ -457,6 +464,7 @@ async function createBunBindings(libPath: string): Promise<NativeBindings> {
     hk_engine_unloaded_collections: { args: [FFIType.ptr], returns: FFIType.ptr },
     hk_engine_patch: { args: [FFIType.ptr, FFIType.cstring, FFIType.cstring, FFIType.ptr], returns: FFIType.i32 },
     hk_upsert: { args: [FFIType.ptr, FFIType.cstring, FFIType.cstring, FFIType.cstring, FFIType.ptr], returns: FFIType.ptr },
+    hk_upsert_batch: { args: [FFIType.ptr, FFIType.cstring, FFIType.cstring, FFIType.cstring], returns: FFIType.ptr },
     hk_engine_insert_subdoc: { args: [FFIType.ptr, FFIType.cstring, FFIType.cstring, FFIType.cstring, FFIType.cstring, FFIType.ptr], returns: FFIType.i32 },
     hk_engine_get_by_ref: { args: [FFIType.ptr, FFIType.ptr, FFIType.cstring], returns: FFIType.ptr },
     hk_engine_create_index: { args: [FFIType.ptr, FFIType.cstring, FFIType.cstring], returns: FFIType.u32 },
@@ -789,6 +797,7 @@ async function createBunBindings(libPath: string): Promise<NativeBindings> {
     engineUnloadedCollections: (engine) => ptrToStringAndFree(symbols.hk_engine_unloaded_collections(engine)),
     enginePatch: (engine, collection, docId, updates) => symbols.hk_engine_patch(engine, toC(collection), toC(docId), updates),
     upsert: (engine, collection, conflictField, docId, fields) => ptrToStringAndFree(symbols.hk_upsert(engine, toC(collection), toC(conflictField), toC(docId), fields)),
+    upsertBatch: (engine, collection, conflictField, rowsJson) => ptrToStringAndFree(symbols.hk_upsert_batch(engine, toC(collection), toC(conflictField), toC(rowsJson))),
     engineInsertSubDoc: (engine, col, id, subCol, subId, doc) => symbols.hk_engine_insert_subdoc(engine, toC(col), toC(id), toC(subCol), toC(subId), doc),
     engineGetByRef: (engine, doc, fieldKey) => symbols.hk_engine_get_by_ref(engine, doc, toC(fieldKey)),
     engineCreateIndex: (engine, collection, fieldsJson) => symbols.hk_engine_create_index(engine, toC(collection), toC(fieldsJson)),
@@ -1173,6 +1182,7 @@ async function createNodeBindings(libPath: string): Promise<NativeBindings> {
     hk_engine_unloaded_collections: lib.func('HeapStr hk_engine_unloaded_collections(HK_Engine* engine)'),
     hk_engine_patch: lib.func('int hk_engine_patch(HK_Engine* engine, const char* collection, const char* doc_id, const HK_Doc* updates)'),
     hk_upsert: lib.func('HeapStr hk_upsert(HK_Engine* engine, const char* collection, const char* conflict_field, const char* doc_id, const HK_Doc* fields)'),
+    hk_upsert_batch: lib.func('HeapStr hk_upsert_batch(HK_Engine* engine, const char* collection, const char* conflict_field, const char* rows_json)'),
     hk_engine_insert_subdoc: lib.func('int hk_engine_insert_subdoc(HK_Engine* engine, const char* col, const char* id, const char* sub_col, const char* sub_id, const HK_Doc* doc)'),
     hk_engine_get_by_ref: lib.func('HK_Doc* hk_engine_get_by_ref(HK_Engine* engine, const HK_Doc* doc, const char* field_key)'),
     hk_engine_create_index: lib.func('uint32_t hk_engine_create_index(HK_Engine* engine, const char* collection, const char* fields_json)'),
@@ -1488,6 +1498,7 @@ async function createNodeBindings(libPath: string): Promise<NativeBindings> {
     engineUnloadedCollections: (engine) => ptrToStringAndFree(fn.hk_engine_unloaded_collections(engine)),
     enginePatch: (engine, collection, docId, updates) => fn.hk_engine_patch(engine, collection, docId, updates),
     upsert: (engine, collection, conflictField, docId, fields) => ptrToStringAndFree(fn.hk_upsert(engine, collection, conflictField, docId, fields)),
+    upsertBatch: (engine, collection, conflictField, rowsJson) => ptrToStringAndFree(fn.hk_upsert_batch(engine, collection, conflictField, rowsJson)),
     engineInsertSubDoc: (engine, col, id, subCol, subId, doc) => fn.hk_engine_insert_subdoc(engine, col, id, subCol, subId, doc),
     engineGetByRef: (engine, doc, fieldKey) => fn.hk_engine_get_by_ref(engine, doc, fieldKey),
     engineCreateIndex: (engine, collection, fieldsJson) => fn.hk_engine_create_index(engine, collection, fieldsJson),
