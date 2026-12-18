@@ -780,6 +780,30 @@ export class HakoClient {
     }
   }
 
+  /**
+   * Write many documents, resolving every conflict target in one pass
+   * (#690).
+   *
+   * The rows are `{ id, data }` pairs; the conflict field must be among the
+   * written fields - its value in the document is the conflict target's
+   * value. The rows that share a conflict value are decided together (the
+   * last one wins), and the whole batch lands in one atomic write.
+   *
+   * Returns one outcome per row, in the rows' order: the document's id (the
+   * **matched** document's id on the update branch) and the branch.
+   */
+  async upsertBatch(
+    collection: string,
+    conflictField: string,
+    rows: { id: string; data: HakoDocData }[],
+  ): Promise<{ id: string; inserted: boolean }[]> {
+    this.assertOpen();
+    const payload = JSON.stringify(rows.map((row) => ({ id: row.id, fields: row.data })));
+    const raw = this.native.upsertBatch(this.engine, collection, conflictField, payload);
+    if (!raw) throw new Error(`upsertBatch failed: ${this.native.lastError()}`);
+    return JSON.parse(raw) as { id: string; inserted: boolean }[];
+  }
+
   async insertSubDoc(col: string, id: string, subCol: string, subId: string, data: HakoDocData): Promise<void> {
     this.assertOpen();
     const doc = toNativeDoc(this.native, data);
