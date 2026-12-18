@@ -1155,6 +1155,18 @@ export class CloudSync {
   }
 }
 
+/**
+ * One row of a batch that joins a transaction (#691).
+ *
+ * `put` replaces the document, `patch` merges the fields into it, `delete`
+ * removes it. The rows are buffered in the transaction: the commit applies
+ * them in one batch, with the transaction's conflict detection.
+ */
+export type TransactionBatchRow =
+  | { op: 'put'; collection: string; id: string; data: HakoDocData }
+  | { op: 'patch'; collection: string; id: string; data: HakoDocData }
+  | { op: 'delete'; collection: string; id: string };
+
 export class Transaction {
   private disposed = false;
 
@@ -1197,6 +1209,49 @@ export class Transaction {
       ensureOk(this.native.transactionSet(this.handle, collection, docId, doc), this.native, 'transactionSet');
     } finally {
       this.native.docFree(doc);
+    }
+    return this;
+  }
+
+  /**
+   * #691: join a batch of mutations to the transaction.
+   *
+   * The rows are buffered in the transaction: the commit applies them in one
+   * batch, with the transaction's read-set and the engine's conflict
+   * detection (a concurrent write to a patched document conflicts, exactly
+   * like the per-document `patch`).
+   *
+   * ```ts
+   * await client.runTransaction(async (tx) => {
+   *   tx.writeBatch([
+   *     { op: 'put', collection: 'users', id: 'u1', data: { name: 'alice' } },
+   *     { op: 'patch', collection: 'users', id: 'u2', data: { name: 'bob' } },
+   *   ]);
+   * });
+   * ```
+   */
+  writeBatch(rows: TransactionBatchRow[]): this {
+    this.ensureActive();
+    const batch = this.native.batchNew();
+    if (!batch) throw new Error(`batchNew failed: ${this.native.lastError()}`);
+    try {
+      for (const row of rows) {
+        if (row.op === 'delete') {
+          ensureOk(this.native.batchDelete(batch, row.collection, row.id), this.native, 'batchDelete');
+        } else if (row.op === 'patch') {
+          ensureOk(this.native.batchPatch(batch, row.collection, row.id, JSON.stringify(row.data)), this.native, 'batchPatch');
+        } else {
+          const doc = toNativeDoc(this.native, row.data);
+          try {
+            ensureOk(this.native.batchSet(batch, row.collection, row.id, doc), this.native, 'batchSet');
+          } finally {
+            this.native.docFree(doc);
+          }
+        }
+      }
+      ensureOk(this.native.transactionWriteBatch(this.engine, this.handle, batch), this.native, 'transactionWriteBatch');
+    } finally {
+      this.native.batchFree(batch);
     }
     return this;
   }
@@ -2076,6 +2131,13 @@ export class WriteBatch {
     this.ensureActive();
     const json = JSON.stringify(data);
     ensureOk(this.native.batchSetJSON(this.handle, docRef._collection, docRef._id, json), this.native, 'batchSetJSON');
+    return this;
+  }
+
+  /** #691: merge the fields into the document at the commit. */
+  patch(docRef: DocumentReference, data: HakoDocData): WriteBatch {
+    this.ensureActive();
+    ensureOk(this.native.batchPatch(this.handle, docRef._collection, docRef._id, JSON.stringify(data)), this.native, 'batchPatch');
     return this;
   }
 
