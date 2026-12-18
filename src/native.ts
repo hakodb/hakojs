@@ -98,6 +98,8 @@ export interface NativeBindings {
   batchNew(): Handle;
   batchFree(batch: Handle): void;
   batchSet(batch: Handle, collection: string, docId: string, doc: Handle): number;
+  /** #691: the batch's patch op - the fields merge at the commit. */
+  batchPatch(batch: Handle, collection: string, docId: string, updatesJson: string): number;
   batchDelete(batch: Handle, collection: string, docId: string): number;
   batchDeleteEx(batch: Handle, collection: string, docId: string, force: boolean): number;
   batchCommit(engine: Handle, batch: Handle): number;
@@ -106,6 +108,8 @@ export interface NativeBindings {
   transactionBegin(engine: Handle): Handle;
   transactionGet(engine: Handle, tx: Handle, collection: string, docId: string): Handle;
   transactionSet(tx: Handle, collection: string, docId: string, doc: Handle): number;
+  /** #691: join a batch to the transaction (the batch is consumed). */
+  transactionWriteBatch(engine: Handle, tx: Handle, batch: Handle): number;
   transactionCommit(engine: Handle, tx: Handle): number;
   transactionFree(tx: Handle): void;
 
@@ -507,6 +511,7 @@ async function createBunBindings(libPath: string): Promise<NativeBindings> {
     hk_batch_set_json: { args: [FFIType.ptr, FFIType.cstring, FFIType.cstring, FFIType.cstring], returns: FFIType.i32 },
     hk_batch_free: { args: [FFIType.ptr], returns: FFIType.void },
     hk_batch_set: { args: [FFIType.ptr, FFIType.cstring, FFIType.cstring, FFIType.ptr], returns: FFIType.i32 },
+    hk_batch_patch: { args: [FFIType.ptr, FFIType.cstring, FFIType.cstring, FFIType.cstring], returns: FFIType.i32 },
     hk_batch_delete: { args: [FFIType.ptr, FFIType.cstring, FFIType.cstring], returns: FFIType.i32 },
     hk_batch_delete_ext: { args: [FFIType.ptr, FFIType.cstring, FFIType.cstring, FFIType.i32], returns: FFIType.i32 },
     hk_batch_commit: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
@@ -514,6 +519,7 @@ async function createBunBindings(libPath: string): Promise<NativeBindings> {
     hk_transaction_begin: { args: [FFIType.ptr], returns: FFIType.ptr },
     hk_transaction_get: { args: [FFIType.ptr, FFIType.ptr, FFIType.cstring, FFIType.cstring], returns: FFIType.ptr },
     hk_transaction_set: { args: [FFIType.ptr, FFIType.cstring, FFIType.cstring, FFIType.ptr], returns: FFIType.i32 },
+    hk_transaction_write_batch: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
     hk_transaction_commit: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
     hk_transaction_free: { args: [FFIType.ptr], returns: FFIType.void },
 
@@ -806,6 +812,7 @@ async function createBunBindings(libPath: string): Promise<NativeBindings> {
     batchNew: () => symbols.hk_batch_new(),
     batchFree: (batch) => symbols.hk_batch_free(batch),
     batchSet: (batch, collection, docId, doc) => symbols.hk_batch_set(batch, toC(collection), toC(docId), doc),
+    batchPatch: (batch, collection, docId, updatesJson) => symbols.hk_batch_patch(batch, toC(collection), toC(docId), toC(updatesJson)),
     batchDelete: (batch, collection, docId) => symbols.hk_batch_delete(batch, toC(collection), toC(docId)),
     batchDeleteEx: (batch, collection, docId, force) => symbols.hk_batch_delete_ext(batch, toC(collection), toC(docId), force ? 1 : 0),
     batchCommit: (engine, batch) => symbols.hk_batch_commit(engine, batch),
@@ -813,6 +820,7 @@ async function createBunBindings(libPath: string): Promise<NativeBindings> {
     transactionBegin: (engine) => symbols.hk_transaction_begin(engine),
     transactionGet: (engine, tx, collection, docId) => symbols.hk_transaction_get(engine, tx, toC(collection), toC(docId)),
     transactionSet: (tx, collection, docId, doc) => symbols.hk_transaction_set(tx, toC(collection), toC(docId), doc),
+    transactionWriteBatch: (engine, tx, batch) => symbols.hk_transaction_write_batch(engine, tx, batch),
     transactionCommit: (engine, tx) => symbols.hk_transaction_commit(engine, tx),
     transactionFree: (tx) => symbols.hk_transaction_free(tx),
 
@@ -1225,6 +1233,7 @@ async function createNodeBindings(libPath: string): Promise<NativeBindings> {
     hk_batch_new: lib.func('HK_Batch* hk_batch_new()'),
     hk_batch_free: lib.func('void hk_batch_free(HK_Batch* batch)'),
     hk_batch_set: lib.func('int hk_batch_set(HK_Batch* batch, const char* collection, const char* doc_id, const HK_Doc* doc)'),
+    hk_batch_patch: lib.func('int hk_batch_patch(HK_Batch* batch, const char* collection, const char* doc_id, const char* updates_json)'),
     hk_batch_delete: lib.func('int hk_batch_delete(HK_Batch* batch, const char* collection, const char* doc_id)'),
     hk_batch_delete_ext: lib.func('int hk_batch_delete_ext(HK_Batch* batch, const char* collection, const char* doc_id, int32_t mode)'),
     hk_batch_commit: lib.func('int hk_batch_commit(HK_Engine* engine, HK_Batch* batch)'),
@@ -1232,6 +1241,7 @@ async function createNodeBindings(libPath: string): Promise<NativeBindings> {
     hk_transaction_begin: lib.func('HK_Transaction* hk_transaction_begin(HK_Engine* engine)'),
     hk_transaction_get: lib.func('HK_Doc* hk_transaction_get(HK_Engine* engine, HK_Transaction* tx, const char* collection, const char* doc_id)'),
     hk_transaction_set: lib.func('int hk_transaction_set(HK_Transaction* tx, const char* collection, const char* doc_id, const HK_Doc* doc)'),
+    hk_transaction_write_batch: lib.func('int hk_transaction_write_batch(HK_Engine* engine, HK_Transaction* tx, HK_Batch* batch)'),
     hk_transaction_commit: lib.func('int hk_transaction_commit(HK_Engine* engine, HK_Transaction* tx)'),
     hk_transaction_free: lib.func('void hk_transaction_free(HK_Transaction* tx)'),
 
@@ -1507,6 +1517,7 @@ async function createNodeBindings(libPath: string): Promise<NativeBindings> {
     batchNew: () => fn.hk_batch_new(),
     batchFree: (batch) => fn.hk_batch_free(batch),
     batchSet: (batch, collection, docId, doc) => fn.hk_batch_set(batch, collection, docId, doc),
+    batchPatch: (batch, collection, docId, updatesJson) => fn.hk_batch_patch(batch, collection, docId, updatesJson),
     batchDelete: (batch, collection, docId) => fn.hk_batch_delete(batch, collection, docId),
     batchDeleteEx: (batch, collection, docId, force) => fn.hk_batch_delete_ext(batch, collection, docId, force ? 1 : 0),
     batchCommit: (engine, batch) => fn.hk_batch_commit(engine, batch),
@@ -1514,6 +1525,7 @@ async function createNodeBindings(libPath: string): Promise<NativeBindings> {
     transactionBegin: (engine) => fn.hk_transaction_begin(engine),
     transactionGet: (engine, tx, collection, docId) => fn.hk_transaction_get(engine, tx, collection, docId),
     transactionSet: (tx, collection, docId, doc) => fn.hk_transaction_set(tx, collection, docId, doc),
+    transactionWriteBatch: (engine, tx, batch) => fn.hk_transaction_write_batch(engine, tx, batch),
     transactionCommit: (engine, tx) => fn.hk_transaction_commit(engine, tx),
     transactionFree: (tx) => fn.hk_transaction_free(tx),
 

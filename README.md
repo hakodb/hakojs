@@ -90,6 +90,7 @@ Do not compare a JSON-document lane with an engine-only lane and call it the sam
 - client.hql() / client.hqlSession() are the HQL surface (the command language)
 - client.upsert(collection, conflictField, docId, data) writes the document, or updates the one that holds the conflict target's value (the engine's resolution + one write)
 - client.upsertBatch(collection, conflictField, rows) writes many documents: one conflict resolution, one atomic batch (one outcome per row, in the rows' order)
+- tx.writeBatch(rows) joins a batch of mutations to the transaction: the commit applies them in one batch, with the transaction's conflict detection
 - HakoConfig durability and awaitQuiescent before measuring or paging
 
 ### Further reading
